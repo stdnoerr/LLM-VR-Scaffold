@@ -1,0 +1,236 @@
+# Security Analysis MCP Toolkit
+# ================================
+# Usage:
+#   Default (core tools):
+#     docker compose up -d
+#   With extended tools (frida, aflpp, tshark, angr):
+#     docker compose --profile extended up -d
+#   With IDA Pro (requires license):
+#     docker compose --profile ida up -d
+#   All profiles:
+#     docker compose --profile extended --profile ida up -d
+#
+# Prerequisites:
+#   - Copy .env.example to .env and edit as needed
+#   - Create the workspace directory: mkdir -p _workspace
+#   - (IDA Pro only) Set IDA_INSTALL_PATH in .env
+
+name: security-toolkit
+
+services:
+
+  # ============================================================
+  # MCP Gateway
+  # Aggregates all tool backends behind a single HTTP endpoint.
+  # LLM clients connect to http://localhost:8000/mcp
+  # ============================================================
+  gateway:
+    build: ./gateway
+    ports:
+      - "8000:8000"
+    volumes:
+      - workspace:/work
+      # Mount Docker socket so the gateway can docker exec into tool containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Config is read-only at runtime; edit and restart to update
+      - ./gateway/config.json:/app/config.json:ro
+    depends_on:
+      - codeql
+      - semgrep
+      - ghidra
+      - radare2
+      - gdb
+      - lldb
+      - binutils
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # ============================================================
+  # Static Analysis
+  # ============================================================
+
+  # CodeQL — JordyZomer/codeql-mcp (Python, stdio)
+  codeql:
+    build: ./tools/codeql
+    volumes:
+      - workspace:/work
+      - codeql-db:/codeql-dbs
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # Semgrep — official ghcr.io/semgrep/mcp image (stdio)
+  # The gateway spawns `docker run -i --rm ghcr.io/semgrep/mcp -t stdio`
+  # on demand; pre-pull the image with: docker pull ghcr.io/semgrep/mcp
+  semgrep:
+    image: ghcr.io/semgrep/mcp
+    entrypoint: ["sleep", "infinity"]
+    volumes:
+      - workspace:/work
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # ============================================================
+  # Binary Analysis / Reverse Engineering
+  # ============================================================
+
+  # Ghidra — clearbluejar/pyghidra-mcp (Python, stdio)
+  ghidra:
+    build: ./tools/ghidra
+    volumes:
+      - workspace:/work
+      - ghidra-projects:/ghidra-projects
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # IDA Pro — blacktop/ida-mcp-rs (Rust, stdio)
+  # Opt-in via: docker compose --profile ida up -d
+  # Requires IDA_INSTALL_PATH set in .env pointing to host IDA installation
+  ida-pro:
+    build: ./tools/ida-pro
+    volumes:
+      - workspace:/work
+      - ida-databases:/ida-databases
+      - ${IDA_INSTALL_PATH:-/opt/ida-pro}:/opt/ida-pro:ro
+    networks:
+      - mcp-net
+    profiles:
+      - ida
+
+  # Radare2 — radareorg/radare2-mcp (C, stdio via r2pm)
+  radare2:
+    build: ./tools/radare2
+    volumes:
+      - workspace:/work
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # angr — karimodm/angrMCP (Python, stdio)
+  # Opt-in via: docker compose --profile extended up -d
+  angr:
+    build: ./tools/angr
+    volumes:
+      - workspace:/work
+    networks:
+      - mcp-net
+    profiles:
+      - extended
+
+  # ============================================================
+  # Debuggers
+  # Containers run `sleep infinity`; gateway uses `docker exec -i`
+  # Both require SYS_PTRACE capability for debugger operations
+  # ============================================================
+
+  # GDB — pansila/mcp_server_gdb (Rust, stdio)
+  gdb:
+    build: ./tools/gdb
+    volumes:
+      - workspace:/work
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # LLDB — stass/lldb-mcp (Python, stdio)
+  lldb:
+    build: ./tools/lldb
+    volumes:
+      - workspace:/work
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+  # ============================================================
+  # Dynamic Analysis
+  # ============================================================
+
+  # Frida — custom FastMCP server wrapping frida-tools
+  # Opt-in via: docker compose --profile extended up -d
+  # Requires privileged mode for process instrumentation
+  frida:
+    build: ./tools/frida
+    volumes:
+      - workspace:/work
+    privileged: true
+    networks:
+      - mcp-net
+    profiles:
+      - extended
+
+  # Wireshark/tshark — custom FastMCP server wrapping tshark CLI
+  # Opt-in via: docker compose --profile extended up -d
+  tshark:
+    build: ./tools/tshark
+    volumes:
+      - workspace:/work
+    networks:
+      - mcp-net
+    profiles:
+      - extended
+
+  # ============================================================
+  # Fuzzing
+  # ============================================================
+
+  # AFL++ — kevin-valerio/aflpp-mcp (Node.js, stdio)
+  # Opt-in via: docker compose --profile extended up -d
+  aflpp:
+    build: ./tools/aflpp
+    volumes:
+      - workspace:/work
+      - afl-findings:/findings
+    networks:
+      - mcp-net
+    profiles:
+      - extended
+
+  # ============================================================
+  # Utilities
+  # ============================================================
+
+  # Binutils/checksec — custom FastMCP server
+  binutils:
+    build: ./tools/binutils
+    volumes:
+      - workspace:/work
+    networks:
+      - mcp-net
+    restart: unless-stopped
+
+# ============================================================
+# Volumes
+# ============================================================
+volumes:
+  # Shared workspace — mount your target binaries/source here
+  # Configured via WORKSPACE_PATH in .env (default: ./_workspace)
+  workspace:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${WORKSPACE_PATH:-./_workspace}
+
+  # Tool-specific persistent volumes
+  codeql-db:
+  ghidra-projects:
+  afl-findings:
+  ida-databases:
+
+# ============================================================
+# Networks
+# ============================================================
+networks:
+  mcp-net:
+    driver: bridge
