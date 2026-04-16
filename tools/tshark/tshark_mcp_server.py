@@ -18,12 +18,14 @@ Gateway invocation:
   docker exec -i security-toolkit-tshark-1 python3 /app/tshark_mcp_server.py
 """
 
+import os
 import subprocess
 from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("tshark-server")
 
 TSHARK_TIMEOUT = 60  # seconds
+WORK_DIR = "/work"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -31,8 +33,13 @@ TSHARK_TIMEOUT = 60  # seconds
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _resolve(path: str) -> str:
-    """Return an absolute path, defaulting to /work/<path> for relative paths."""
-    return path if path.startswith("/") else f"/work/{path}"
+    """Return an absolute path restricted to WORK_DIR; raises ValueError for traversal."""
+    if not path.startswith("/"):
+        path = os.path.join(WORK_DIR, path)
+    resolved = os.path.normpath(path)
+    if resolved != WORK_DIR and not resolved.startswith(WORK_DIR + "/"):
+        raise ValueError(f"Path escapes workspace: {path!r}")
+    return resolved
 
 
 def _run(args: list[str]) -> str:
@@ -84,7 +91,7 @@ def capture_packets(
         "-c", str(count),
     ]
     if capture_filter:
-        args += [capture_filter]
+        args += ["-f", capture_filter]
     if output_file:
         args += ["-w", _resolve(output_file)]
     else:

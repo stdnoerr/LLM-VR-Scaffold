@@ -62,10 +62,10 @@ services:
 
   # Semgrep — official ghcr.io/semgrep/mcp image (stdio)
   # The gateway spawns `docker run -i --rm ghcr.io/semgrep/mcp -t stdio`
-  # on demand, so this service just pre-pulls the image.
+  # on demand; pre-pull the image with: docker pull ghcr.io/semgrep/mcp
   semgrep:
     image: ghcr.io/semgrep/mcp
-    entrypoint: ["/bin/sh", "-c", "sleep infinity"]
+    entrypoint: ["sleep", "infinity"]
     volumes:
       - workspace:/work
     networks:

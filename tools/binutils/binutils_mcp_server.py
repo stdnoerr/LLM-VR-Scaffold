@@ -20,12 +20,14 @@ Gateway invocation:
   docker exec -i security-toolkit-binutils-1 python3 /app/binutils_mcp_server.py
 """
 
+import os
 import subprocess
 from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("binutils-server")
 
 CMD_TIMEOUT = 30  # seconds
+WORK_DIR = "/work"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -33,8 +35,13 @@ CMD_TIMEOUT = 30  # seconds
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _resolve(path: str) -> str:
-    """Return an absolute path; prepend /work for relative paths."""
-    return path if path.startswith("/") else f"/work/{path}"
+    """Return an absolute path restricted to WORK_DIR; raises ValueError for traversal."""
+    if not path.startswith("/"):
+        path = os.path.join(WORK_DIR, path)
+    resolved = os.path.normpath(path)
+    if resolved != WORK_DIR and not resolved.startswith(WORK_DIR + "/"):
+        raise ValueError(f"Path escapes workspace: {path!r}")
+    return resolved
 
 
 def _run(cmd: list[str]) -> str:

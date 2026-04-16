@@ -100,8 +100,8 @@ async function connectBackend(name, cfg) {
   } catch (err) {
     // Non-fatal: the gateway continues running without this backend.
     // This is expected when extended/ida profiles are not active.
-    backendStatus.set(name, { status: "error", error: err.message });
-    console.warn(`[${name}] ✗  ${err.message}`);
+    backendStatus.set(name, { status: "error", error: err instanceof Error ? err.message : String(err) });
+    console.warn(`[${name}] ✗  ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -215,7 +215,7 @@ function createGatewayServer() {
     } catch (err) {
       return {
         content: [
-          { type: "text", text: `Error calling ${name}: ${err.message}` },
+          { type: "text", text: `Error calling ${name}: ${err instanceof Error ? err.message : String(err)}` },
         ],
         isError: true,
       };
@@ -253,7 +253,7 @@ const httpServer = createServer(async (req, res) => {
   }
 
   // ── MCP Streamable HTTP ───────────────────────────────────────────────────
-  if (!url.pathname.startsWith("/mcp")) {
+  if (url.pathname !== "/mcp" && !url.pathname.startsWith("/mcp/")) {
     res.writeHead(404);
     res.end("Not found. MCP endpoint: /mcp  Health endpoint: /health");
     return;
@@ -261,7 +261,8 @@ const httpServer = createServer(async (req, res) => {
 
   try {
     // Re-use an existing session transport if the client sends a session ID
-    const sessionId = req.headers["mcp-session-id"];
+    const sessionIdHeader = req.headers["mcp-session-id"];
+    const sessionId = Array.isArray(sessionIdHeader) ? sessionIdHeader[0] : sessionIdHeader;
     let transport;
 
     if (sessionId && sessions.has(sessionId)) {
