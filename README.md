@@ -136,6 +136,43 @@ Or merge the `mcpServers` key into your existing config:
 }
 ```
 
+### Claude Code
+
+Claude Code reads MCP servers from a project-level `.mcp.json` file (committed alongside your code) or from your user-level `~/.claude.json`.
+
+**Option 1 — project-level (recommended for per-repo use):**
+
+```bash
+# Copy into the root of the repo you are analysing
+cp configs/claude_code_config.json /path/to/your/project/.mcp.json
+```
+
+**Option 2 — user-level (available in every Claude Code session):**
+
+```bash
+# Merge into ~/.claude.json (create the file if it doesn't exist)
+cp configs/claude_code_config.json ~/.claude.json
+```
+
+Or add it via the Claude Code CLI:
+
+```bash
+claude mcp add --transport http security-toolkit http://localhost:8000/mcp
+```
+
+The config content (`configs/claude_code_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "security-toolkit": {
+      "type": "http",
+      "url": "http://localhost:8000/mcp"
+    }
+  }
+}
+```
+
 ### GitHub Copilot CLI / VS Code
 
 Copy or merge `configs/copilot_config.json` into your VS Code settings
