@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+A Dockerized scaffold that fronts a dozen security-analysis tools (CodeQL, Semgrep, Ghidra, IDA Pro, Radare2, angr, GDB, LLDB, Frida, AFL++, tshark, binutils) behind **one** Streamable-HTTP MCP endpoint at `http://localhost:8811/mcp`. The gateway is the official `docker/mcp-gateway` image running in *static mode*; every tool is a long-lived Compose service named `mcp-<tool>`. There is no application logic to build or test — the repo is compose + a set of tool-container Dockerfiles + a custom catalog.
+
+## Common commands
+
+```bash
+# Bring up the core stack (gateway + non-profile tools)
+docker compose up -d --build
+
+# Opt-in profiles
+docker compose --profile extended up -d     # frida, aflpp, tshark, angr
+docker compose --profile ida up -d          # IDA Pro (needs IDA_INSTALL_PATH in .env)
+
+# Quick backend-health look — every reachable tool prints "> <tool>: (N tools)"
+docker compose logs gateway | tail -40
+
+# Reload gateway after editing configs/catalog.yaml
+docker compose restart gateway
+
+# Rebuild a single tool
+docker compose up -d --build mcp-<tool>
+
+# Shell into a tool container
+docker exec -it security-toolkit-mcp-<tool>-1 bash
+
+# Drive the gateway by hand (streamable HTTP initialize → tools/list)
+curl -sD - http://localhost:8811/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+# The response header `mcp-session-id:` is the session — reuse it for subsequent POSTs.
+```
+
+Prereqs: workspace dir must exist before `up` — `mkdir -p _workspace` (or whatever `WORKSPACE_PATH` points to in `.env`). Copy `.env.example` → `.env` on first setup.
+
+## Architecture
+
+Three layers, and the boundaries between them matter:
+
+1. **Tool containers** (`tools/<name>/Dockerfile`, service name `mcp-<name>`). Each installs its tool + MCP server. At runtime, the Compose entrypoint is `["/docker-mcp/misc/docker-mcp-bridge", "<stdio-mcp-cmd>", "<args>..."]`. The `docker-mcp-bridge` binary is a tiny Go program from the `docker/mcp-gateway` image, mounted into every tool container via a Compose image-backed volume (`type: image; source: docker/mcp-gateway; target: /docker-mcp`). The bridge listens on `TCP:4444` inside the container and spawns the real MCP server over stdio on each client connection. Per-service extras (volumes, `SYS_PTRACE`, `privileged: true` for Frida, `seccomp:unconfined`, profiles) live on the individual Compose service, independent of the gateway.
+
+2. **Gateway** (`docker/mcp-gateway` image, service name `gateway`). Runs with `--static --catalog=/mcp/catalog.yaml --transport=streaming --port=8811`. In static mode the gateway does *not* spawn containers; it uses `socat STDIO TCP:mcp-<name>:4444` to open a fresh stdio session against each pre-started tool container over the Compose network. No `docker exec`, no Docker-daemon round-trip per session.
+
+3. **Catalog** (`configs/catalog.yaml`). Lists every backend the gateway should serve. In static mode the `image:` field is informational — the Compose service is what actually runs. The *entry name* (e.g. `binutils`) is used to build the DNS target `mcp-binutils:4444`, so the Compose service MUST be named `mcp-<entryName>`.
+
+Key invariants to preserve when making changes:
+- **Service name = DNS name**: the gateway hardcodes `mcp-<catalogEntry>:4444`. Renaming a service without updating the catalog (or vice versa) silently breaks that backend. Keep the three in lockstep: catalog entry name, Compose service name (`mcp-<name>`), and the `--servers=…` list in the gateway's command.
+- **Labels**: every tool service carries `docker-mcp=true`, `docker-mcp-tool-type=mcp`, `docker-mcp-name=<name>`, `docker-mcp-transport=stdio`. The `x-mcp-labels` YAML anchor + per-service `docker-mcp-name` override provides this. The labels are what Docker-ecosystem tooling (and some gateway integration tests) use to find our containers.
+- **Compose version**: `type: image` volumes require Compose v2.34+. Older versions silently fail or ignore the volume, leaving the bridge binary missing.
+- **No docker socket in tool containers**: unlike the old custom gateway, tool containers don't need `/var/run/docker.sock`. Only the gateway service does.
+
+## Adding a new tool backend
+
+1. Create `tools/<name>/Dockerfile`. Base on `ubuntu:24.04`, install the tool + its MCP server, end with `CMD ["sleep", "infinity"]` (fallback; real entrypoint comes from Compose).
+2. Add a `mcp-<name>` service to `docker-compose.yml` following the pattern of the other tools: `build: ./tools/<name>`, `entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "<cmd>", ...]`, `volumes: [workspace:/work, *bridge-volume]`, labels via the `x-mcp-labels` anchor + `docker-mcp-name: <name>`, and join `mcp-net`. Use `profiles: [extended]` for opt-in tools.
+3. Add an entry in `configs/catalog.yaml` under `registry:`. Minimum fields: `title`, `type: server`, `image`, `description`. In static mode `image:` is informational only.
+4. Append `<name>` to the `--servers=…` list in the gateway service's `command:`.
+5. `docker compose up -d --build mcp-<name> && docker compose restart gateway`.
+6. Verify with `docker compose logs gateway | tail -40` (look for `> <name>: (N tools)`).
+
+Custom FastMCP servers (`tools/binutils/binutils_mcp_server.py`, `tools/frida/frida_mcp_server.py`, `tools/tshark/tshark_mcp_server.py`) share a convention: paths are resolved relative to `/work` with traversal rejection (see `_resolve()` in binutils). Follow that pattern when adding custom servers so user-supplied paths can't escape the workspace.
+
+## Things that trip people up
+
+- **Changing `configs/catalog.yaml`** needs only `docker compose restart gateway` — the catalog is bind-mounted read-only at runtime. Changing the `--servers=…` list in `command:` needs a full recreate of the gateway (`docker compose up -d --force-recreate gateway`).
+- **`_workspace/` ownership**: Compose bind-mounts it with the UID/GID of the first container that touches it. If the dir is owned by root after the first `up`, you can't write to it from the host — create files from inside a tool container (`docker exec mcp-binutils cp /bin/ls /work/sample`) or chown on the host.
+- **IDA Pro**: static-mode container starts fine without the ida-mcp binary, but the bridge will fail on first client connection. After `docker compose --profile ida up -d mcp-ida-pro`, run `docker compose exec mcp-ida-pro /usr/local/bin/build-ida-mcp.sh` once, then restart that service.
+- **Upstream MCP servers sometimes default to SSE/HTTP, not stdio**. `codeql-mcp`'s `server.py` hardcodes `mcp.run(host=..., port=...)` which is SSE; the codeql Dockerfile `sed`s that to plain `mcp.run()` *and* strips `version=` / `enable_sse=` from the `FastMCP(...)` call (both were removed upstream). If you add a new upstream server and `docker compose logs mcp-<name>` shows HTTP listener startup, it needs a similar patch.
+- **GDB backend swapped from Rust to Python**. Originally used `pansila/mcp_server_gdb` (Rust), which had a strict init-handshake state machine that rejected `tools/list` arriving before it finished processing `notifications/initialized` — docker/mcp-gateway pipelines those messages with no pause, so the backend never exposed its tools through the gateway. Replaced with [`Ipiano/gdb-mcp`](https://github.com/Ipiano/gdb-mcp) (Python, official MCP SDK stdio handshake, 22 tools). Invocation changed from `/opt/mcp_server_gdb/target/release/mcp-server-gdb` to `python3 -m gdb_mcp`.
+- **Semgrep backend is a third-party wrapper**. The official `semgrep/mcp` package (`semgrep-mcp` on PyPI) was deprecated upstream — recent releases publish only a `deprecation_notice` stub. Its replacement — the `semgrep mcp` subcommand inside the main semgrep CLI — is gated behind Semgrep Pro (proprietary engine). We use [`Szowesgad/mcp-server-semgrep`](https://github.com/Szowesgad/mcp-server-semgrep) (Node, shells out to OSS `semgrep` CLI). The published npm tarball @1.0.0 is broken (`@modelcontextprotocol/sdk` is in devDependencies, so `npm install -g` ships an unresolvable import), so the Dockerfile clones the repo and runs `npm install && npm run build` instead. Invocation: `node /opt/mcp-server-semgrep/build/index.js`.
+- **Tool names are NOT prefixed**. Unlike the old custom gateway (which prefixed `codeql__`, `gdb__`, etc.), `docker/mcp-gateway` exposes each backend's tools under their original names. Name collisions across backends are resolved via `configs/tools.yaml` (loaded with `--tools-config=/mcp/tools.yaml`): per-server whitelist, only listed tools are exposed; servers not mentioned stay unfiltered. Currently resolves `decompile_function/rename_function/set_comment/set_function_prototype` → ghidra, and `list_exports/list_imports` → radare2 (dropping frida + ghidra duplicates). Changes to that file need `docker compose restart gateway`; changes to `--servers=…` in the gateway's `command:` need `--force-recreate`.

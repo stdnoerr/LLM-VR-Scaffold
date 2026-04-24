@@ -1,0 +1,80 @@
+# Per-server tool whitelist for docker/mcp-gateway
+# ==================================================
+# The gateway merges backend tools by "last-seen wins" when names collide —
+# this file suppresses the duplicate side so each name routes deterministically.
+#
+# Only list the servers that need filtering.  Servers not mentioned here
+# expose every tool they publish unchanged (binutils, codeql, gdb, lldb,
+# angr, tshark, aflpp, semgrep, ida-pro).
+#
+# Collision resolution (verified against each backend's tools/list at 2026-04-23):
+#
+#   decompile_function        → ghidra  (richer decompiler than radare2's)
+#   rename_function           → ghidra
+#   set_comment               → ghidra
+#   set_function_prototype    → ghidra
+#   list_exports              → radare2 (static-binary meaning; frida/ghidra drop)
+#   list_imports              → radare2 (static-binary meaning; frida/ghidra drop)
+
+# ── ghidra (pyghidra-mcp): 18 tools total, 2 dropped ──────────────────────────
+# Dropped: list_exports, list_imports  (→ radare2)
+ghidra:
+  - decompile_function
+  - delete_project_binary
+  - gen_callgraph
+  - import_binary
+  - list_project_binaries
+  - list_project_binary_metadata
+  - list_xrefs
+  - read_bytes
+  - rename_function
+  - rename_variable
+  - search_code
+  - search_strings
+  - search_symbols_by_name
+  - set_comment
+  - set_function_prototype
+  - set_variable_type
+
+# ── radare2 (r2mcp): 32 tools total, 4 dropped ────────────────────────────────
+# Dropped: decompile_function, rename_function, set_comment, set_function_prototype  (→ ghidra)
+radare2:
+  - analyze
+  - close_file
+  - close_session
+  - get_current_address
+  - get_function_prototype
+  - list_all_strings
+  - list_classes
+  - list_decompilers
+  - list_entrypoints
+  - list_exports
+  - list_files
+  - list_functions
+  - list_functions_tree
+  - list_imports
+  - list_libraries
+  - list_memory_maps
+  - list_methods
+  - list_sections
+  - list_sessions
+  - list_strings
+  - list_symbols
+  - open_file
+  - open_session
+  - rename_flag
+  - show_function_details
+  - show_info
+  - use_decompiler
+  - xrefs_to
+
+# ── frida: 6 tools total, 2 dropped ───────────────────────────────────────────
+# Dropped: list_exports, list_imports  (→ radare2)
+# If you need frida's process-level exports/imports, rename those tools in
+# tools/frida/frida_mcp_server.py to e.g. frida_list_exports — the gateway
+# only filters by name, there is no rename primitive.
+frida:
+  - attach_and_run_script
+  - list_devices
+  - list_processes
+  - spawn_and_instrument

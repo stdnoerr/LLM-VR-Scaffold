@@ -147,7 +147,7 @@ def checksec(binary: str) -> str:
 
     binary: Path to ELF binary (relative to /work or absolute).
     """
-    return _run(["checksec", "--file", _resolve(binary), "--output", "json"])
+    return _run(["checksec", f"--file={_resolve(binary)}", "--format=json"])
 
 
 @mcp.tool()

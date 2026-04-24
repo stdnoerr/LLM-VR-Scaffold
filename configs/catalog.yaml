@@ -1,0 +1,162 @@
+# Security Analysis MCP Toolkit — custom catalog
+# ================================================
+# Consumed by docker/mcp-gateway running with `--static --catalog=/mcp/catalog.yaml`.
+# In static mode the `image:` field is only used for display/discovery —
+# the gateway connects to mcp-<name>:4444 over the compose network via socat,
+# so the actual containers are provisioned by docker-compose.yml.
+
+name: security-toolkit
+displayName: Security Analysis Toolkit
+
+registry:
+
+  # ── Static Analysis ────────────────────────────────────────────────────────
+
+  codeql:
+    title: CodeQL
+    type: server
+    image: security-toolkit/codeql:local
+    description: |
+      GitHub's CodeQL static analysis — register databases, run queries,
+      decode .bqrs results, locate predicate/class positions for quickeval.
+      Upstream: https://github.com/JordyZomer/codeql-mcp
+    metadata:
+      category: static-analysis
+      tags: [codeql, sast, static-analysis]
+
+  semgrep:
+    title: Semgrep
+    type: server
+    image: security-toolkit/semgrep:local
+    description: |
+      Semgrep — pattern-based SAST across many languages.  Scan dirs,
+      author custom rules, filter/export/compare findings.
+      Upstream: https://github.com/Szowesgad/mcp-server-semgrep
+      (third-party wrapper around the OSS semgrep CLI; official
+      semgrep-mcp was deprecated and `semgrep mcp` is Pro-only).
+    metadata:
+      category: static-analysis
+      tags: [semgrep, sast]
+
+  # ── Reverse Engineering ────────────────────────────────────────────────────
+
+  ghidra:
+    title: Ghidra (pyghidra-mcp)
+    type: server
+    image: security-toolkit/ghidra:local
+    description: |
+      Headless Ghidra decompilation and analysis via pyghidra/JPype.
+      Upstream: https://github.com/clearbluejar/pyghidra-mcp
+    metadata:
+      category: reverse-engineering
+      tags: [ghidra, decompiler, reverse-engineering]
+
+  ida-pro:
+    title: IDA Pro (ida-mcp-rs)
+    type: server
+    image: security-toolkit/ida-pro:local
+    description: |
+      IDA Pro via blacktop/ida-mcp-rs — requires a licensed IDA installation
+      mounted from the host. Build the binary with `build-ida-mcp.sh` after
+      first `up -d` (see README).
+    metadata:
+      category: reverse-engineering
+      tags: [ida, disassembler, reverse-engineering]
+
+  radare2:
+    title: Radare2
+    type: server
+    image: security-toolkit/radare2:local
+    description: |
+      Radare2 binary analysis, disassembly, scripting via r2mcp.
+      Upstream: https://github.com/radareorg/radare2-mcp
+    metadata:
+      category: reverse-engineering
+      tags: [radare2, disassembler]
+
+  angr:
+    title: angr
+    type: server
+    image: security-toolkit/angr:local
+    description: |
+      Symbolic execution, CFG exploration, taint analysis via angr.
+      Upstream: https://github.com/karimodm/angrMCP
+    metadata:
+      category: reverse-engineering
+      tags: [angr, symbolic-execution]
+
+  # ── Debuggers ──────────────────────────────────────────────────────────────
+
+  gdb:
+    title: GDB
+    type: server
+    image: security-toolkit/gdb:local
+    description: |
+      GDB dynamic debugging — sessions, threads/frames, breakpoints,
+      execution control (continue/step/next/finish), data inspection
+      (expressions, registers, variables), multi-arch support.
+      Upstream: https://github.com/Ipiano/gdb-mcp
+    metadata:
+      category: debugger
+      tags: [gdb, debugger]
+
+  lldb:
+    title: LLDB
+    type: server
+    image: security-toolkit/lldb:local
+    description: |
+      LLDB debugging for Swift/C++/Objective-C binaries.
+      Upstream: https://github.com/stass/lldb-mcp
+    metadata:
+      category: debugger
+      tags: [lldb, debugger]
+
+  # ── Dynamic Analysis ───────────────────────────────────────────────────────
+
+  frida:
+    title: Frida
+    type: server
+    image: security-toolkit/frida:local
+    description: |
+      Dynamic instrumentation via frida-tools — attach, spawn, enumerate
+      modules/exports/imports, inject JS scripts.
+    metadata:
+      category: dynamic-analysis
+      tags: [frida, instrumentation]
+
+  tshark:
+    title: tshark
+    type: server
+    image: security-toolkit/tshark:local
+    description: |
+      Headless packet analysis with tshark — live capture, read pcaps,
+      protocol hierarchy, conversation/endpoint stats, field filtering.
+    metadata:
+      category: dynamic-analysis
+      tags: [tshark, wireshark, network]
+
+  # ── Fuzzing ────────────────────────────────────────────────────────────────
+
+  aflpp:
+    title: AFL++
+    type: server
+    image: security-toolkit/aflpp:local
+    description: |
+      AFL++ fuzzing campaign management, corpus inspection, crash triage.
+      Upstream: https://github.com/kevin-valerio/aflpp-mcp
+    metadata:
+      category: fuzzing
+      tags: [afl, aflpp, fuzzing]
+
+  # ── Utilities ──────────────────────────────────────────────────────────────
+
+  binutils:
+    title: Binutils / checksec
+    type: server
+    image: security-toolkit/binutils:local
+    description: |
+      ELF binary utilities — readelf, objdump, checksec, nm, strings, ldd,
+      file, size. Paths resolved under /work with traversal protection.
+    metadata:
+      category: utilities
+      tags: [binutils, checksec, elf]
