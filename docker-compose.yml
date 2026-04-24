@@ -64,7 +64,7 @@ services:
       # Keep this list in sync with the catalog and the services below.
       # Entries whose profile is not active will show as unavailable;
       # the gateway still starts.
-      - --servers=binutils,codeql,semgrep,ghidra,radare2,gdb,lldb,angr,frida,tshark,aflpp,ida-pro
+      - --servers=binutils,codeql,semgrep,ghidra,radare2,gdb,lldb,angr,frida,tshark,aflpp,jadx,ida-pro
       - --log-calls
       - --verbose
     environment:
@@ -83,6 +83,7 @@ services:
       mcp-radare2:  { condition: service_started }
       mcp-gdb:      { condition: service_started }
       mcp-lldb:     { condition: service_started }
+      mcp-jadx:     { condition: service_started }
     networks:
       - mcp-net
     restart: unless-stopped
@@ -175,6 +176,24 @@ services:
     labels:
       <<: *mcp-labels
       docker-mcp-name: radare2
+    networks:
+      - mcp-net
+    init: true
+    restart: unless-stopped
+
+  # JADX — custom FastMCP wrapper around the pre-built JADX CLI + baksmali.
+  # 14 tools mirroring Qtty/jadx-mcp-server's surface (load_apk, class/method/
+  # field inspection, exported-component enumeration, smali output, etc.)
+  # without Qtty's Spring-AI Maven build.  See tools/jadx/jadx_mcp_server.py.
+  mcp-jadx:
+    build: ./tools/jadx
+    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/app/jadx_mcp_server.py"]
+    volumes:
+      - workspace:/work
+      - *bridge-volume
+    labels:
+      <<: *mcp-labels
+      docker-mcp-name: jadx
     networks:
       - mcp-net
     init: true

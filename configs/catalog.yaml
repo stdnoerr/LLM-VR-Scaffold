@@ -85,6 +85,19 @@ registry:
       category: reverse-engineering
       tags: [angr, symbolic-execution]
 
+  jadx:
+    title: JADX (Android)
+    type: server
+    image: security-toolkit/jadx:local
+    description: |
+      Android APK decompilation — load an APK and query classes, methods,
+      fields, resources, manifest, exported components, smali. Pure-Java
+      MCP server, no GUI required.
+      Upstream: https://github.com/Qtty/jadx-mcp-server
+    metadata:
+      category: reverse-engineering
+      tags: [jadx, android, apk, decompiler]
+
   # ── Debuggers ──────────────────────────────────────────────────────────────
 
   gdb:
