@@ -30,6 +30,9 @@ RUN pip3 install --break-system-packages \
     pyghidra \
     "pyghidra-mcp@git+https://github.com/clearbluejar/pyghidra-mcp.git"
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

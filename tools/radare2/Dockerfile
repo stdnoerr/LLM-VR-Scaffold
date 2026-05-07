@@ -33,6 +33,9 @@ RUN r2pm -U \
     && r2pm -ci r2mcp \
     && test -x /root/.local/share/radare2/prefix/bin/r2mcp
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

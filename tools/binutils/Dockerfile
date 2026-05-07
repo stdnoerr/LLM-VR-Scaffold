@@ -10,6 +10,12 @@ RUN apt-get update && apt-get install -y \
 
 RUN pip3 install --break-system-packages "mcp[cli]"
 
+# bridge.py: TCP↔stdio splicer that the gateway connects to on :4444.
+# Sourced from the `bridge` named build context (build.additional_contexts
+# in docker-compose.yml).  Replaces the old image-volume mount of
+# /docker-mcp/misc/docker-mcp-bridge from docker/mcp-gateway.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 COPY binutils_mcp_server.py /app/binutils_mcp_server.py
 
 WORKDIR /work

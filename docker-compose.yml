@@ -1,12 +1,13 @@
 # Security Analysis MCP Toolkit
 # ================================
-# A Dockerized scaffold that fronts a dozen security-analysis tools behind the
-# official docker/mcp-gateway in static mode.  Each tool runs as a long-lived
-# Compose service named mcp-<tool>; its entrypoint is docker-mcp-bridge
-# (mounted from the gateway image) which listens on TCP:4444 inside the
-# container and spawns the real MCP server over stdio on each connection.
-# The gateway talks to mcp-<tool>:4444 over the compose network via socat —
-# no `docker exec` per session, no Docker-daemon round-trips.
+# A Dockerized scaffold that fronts a dozen security-analysis tools behind a
+# custom Streamable-HTTP MCP gateway at http://localhost:8811/mcp.  Each tool
+# runs as a long-lived Compose service named mcp-<tool>; its entrypoint is
+# bridge.py — a tiny TCP↔stdio splicer baked into each image — which listens
+# on TCP:4444 and spawns the real MCP server over stdio on each connection.
+# The gateway opens one persistent TCP connection per backend, so each
+# backend's MCP server stays alive across calls and module-level state
+# survives.
 #
 # Usage:
 #   Default (core tools):
@@ -26,14 +27,6 @@
 name: security-toolkit
 
 # ── Shared fragments ──────────────────────────────────────────────────────────
-# docker-mcp-bridge is supplied at runtime by mounting the gateway image's
-# root filesystem into each tool container at /docker-mcp.  Requires Compose
-# image-backed volumes (docker compose v2.34+).
-x-bridge-volume: &bridge-volume
-  type: image
-  source: docker/mcp-gateway
-  target: /docker-mcp
-
 # Every tool service shares these labels so the gateway (or `docker ps`)
 # can filter them.  The per-service `docker-mcp-name` label overrides
 # `name`.
@@ -45,33 +38,28 @@ x-mcp-labels: &mcp-labels
 services:
 
   # ============================================================
-  # MCP Gateway — docker/mcp-gateway in static mode
+  # MCP Gateway — custom multi-backend aggregator
   # Aggregates every backend behind a single Streamable-HTTP
   # endpoint at http://localhost:8811/mcp.
+  #
+  # Replaces docker/mcp-gateway because that image opens a fresh
+  # stdio session per JSON-RPC call, which kills in-process state
+  # in interactive backends (jadx load_apk → get_class_source,
+  # gdb start_session → continue, etc.). This one keeps one
+  # persistent TCP connection per backend for the gateway's
+  # lifetime, so module-level state survives across calls.
+  #
+  # SERVERS env var picks which catalog entries to connect to;
+  # entries listed here that aren't currently running (because
+  # their profile isn't active) are logged as warnings and
+  # skipped — the gateway still starts.
   # ============================================================
   gateway:
-    image: docker/mcp-gateway:latest
+    build: ./gateway
     ports:
       - "8811:8811"
-    command:
-      - --transport=streaming
-      - --port=8811
-      - --static
-      - --catalog=/mcp/catalog.yaml
-      # Per-server tool whitelist for backends whose names collide with peers.
-      # Servers not mentioned in tools.yaml are unfiltered.
-      - --tools-config=/mcp/tools.yaml
-      # Keep this list in sync with the catalog and the services below.
-      # Entries whose profile is not active will show as unavailable;
-      # the gateway still starts.
-      - --servers=binutils,codeql,semgrep,ghidra,radare2,gdb,lldb,angr,frida,tshark,aflpp,jadx,ida-pro
-      - --log-calls
-      - --verbose
     environment:
-      # Disable localhost auth for local dev.  Clients connect directly to
-      # :8811/mcp without a token.  Remove / set to a real token if you
-      # expose this beyond loopback.
-      MCP_GATEWAY_AUTH_TOKEN: ""
+      SERVERS: "binutils,codeql,semgrep,ghidra,radare2,gdb,lldb,angr,frida,tshark,aflpp,jadx,ida-pro"
     volumes:
       - ./configs/catalog.yaml:/mcp/catalog.yaml:ro
       - ./configs/tools.yaml:/mcp/tools.yaml:ro
@@ -94,12 +82,14 @@ services:
 
   # CodeQL — JordyZomer/codeql-mcp  (Python, patched to stdio)
   mcp-codeql:
-    build: ./tools/codeql
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/opt/codeql-mcp/server.py"]
+    build:
+      context: ./tools/codeql
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "/opt/codeql-mcp/server.py"]
     volumes:
       - workspace:/work
       - codeql-db:/codeql-dbs
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: codeql
@@ -112,11 +102,13 @@ services:
   # Upstream semgrep-mcp was deprecated to a no-op, and `semgrep mcp` is
   # Pro-only.  This third-party wrapper keeps us on OSS semgrep.
   mcp-semgrep:
-    build: ./tools/semgrep
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "node", "/opt/mcp-server-semgrep/build/index.js"]
+    build:
+      context: ./tools/semgrep
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "node", "/opt/mcp-server-semgrep/build/index.js"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: semgrep
@@ -131,12 +123,14 @@ services:
 
   # Ghidra — clearbluejar/pyghidra-mcp  (pyghidra/JPype)
   mcp-ghidra:
-    build: ./tools/ghidra
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "-m", "pyghidra_mcp"]
+    build:
+      context: ./tools/ghidra
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "-m", "pyghidra_mcp"]
     volumes:
       - workspace:/work
       - ghidra-projects:/ghidra-projects
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: ghidra
@@ -150,13 +144,15 @@ services:
   #   docker compose exec mcp-ida-pro /usr/local/bin/build-ida-mcp.sh
   # Restart the service so the bridge picks up the new binary.
   mcp-ida-pro:
-    build: ./tools/ida-pro
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "/opt/ida-mcp-rs/target/release/ida-mcp"]
+    build:
+      context: ./tools/ida-pro
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "/opt/ida-mcp-rs/target/release/ida-mcp"]
     volumes:
       - workspace:/work
       - ida-databases:/ida-databases
       - ${IDA_INSTALL_PATH:-/opt/ida-pro}:/opt/ida-pro:ro
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: ida-pro
@@ -168,11 +164,13 @@ services:
 
   # Radare2 — radareorg/radare2-mcp  (r2pm shim)
   mcp-radare2:
-    build: ./tools/radare2
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "r2pm", "-r", "r2mcp"]
+    build:
+      context: ./tools/radare2
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "r2pm", "-r", "r2mcp"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: radare2
@@ -186,11 +184,13 @@ services:
   # field inspection, exported-component enumeration, smali output, etc.)
   # without Qtty's Spring-AI Maven build.  See tools/jadx/jadx_mcp_server.py.
   mcp-jadx:
-    build: ./tools/jadx
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/app/jadx_mcp_server.py"]
+    build:
+      context: ./tools/jadx
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "/app/jadx_mcp_server.py"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: jadx
@@ -201,11 +201,13 @@ services:
 
   # angr — karimodm/angrMCP  (symbolic execution, opt-in)
   mcp-angr:
-    build: ./tools/angr
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "-m", "angr_mcp"]
+    build:
+      context: ./tools/angr
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "-m", "angr_mcp"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: angr
@@ -222,11 +224,13 @@ services:
 
   # GDB — Ipiano/gdb-mcp (Python, 22 tools, MCP SDK stdio handshake)
   mcp-gdb:
-    build: ./tools/gdb
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "-m", "gdb_mcp"]
+    build:
+      context: ./tools/gdb
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "-m", "gdb_mcp"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     cap_add:
       - SYS_PTRACE
     security_opt:
@@ -241,11 +245,13 @@ services:
 
   # LLDB — stass/lldb-mcp  (cloned repo, run lldb_mcp.py directly)
   mcp-lldb:
-    build: ./tools/lldb
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/opt/lldb-mcp/lldb_mcp.py"]
+    build:
+      context: ./tools/lldb
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "/opt/lldb-mcp/lldb_mcp.py"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     cap_add:
       - SYS_PTRACE
     security_opt:
@@ -265,12 +271,32 @@ services:
   # Frida — custom FastMCP server wrapping frida-tools
   # Requires privileged mode for process instrumentation.
   mcp-frida:
-    build: ./tools/frida
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/app/frida_mcp_server.py"]
+    build:
+      context: ./tools/frida
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "/app/frida_mcp_server.py"]
     volumes:
       - workspace:/work
-      - *bridge-volume
+      # USB pass-through. /dev/bus/usb is bind-mounted live, so devices
+      # plugged in *after* the container starts are visible without
+      # restart — no per-device --device flag in compose. /run/udev gives
+      # libusb-1.0 udev hotplug events (used by frida-tools' device
+      # enumeration). privileged:true above already strips cgroup device
+      # restrictions; these mounts add the actual nodes.
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
     privileged: true
+    # Reach the host's adb-server (frida uses ADB to discover Android
+    # devices, not libusb). ADB_SERVER_SOCKET tells frida where to find
+    # it; host.docker.internal is mapped to the host's gateway via
+    # extra_hosts (Docker 20.10+ idiom).  The host adb-server must be
+    # bound to all interfaces, not loopback — see README:
+    #   adb kill-server && adb -a -P 5037 nodaemon server &
+    environment:
+      ADB_SERVER_SOCKET: "tcp:host.docker.internal:5037"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     labels:
       <<: *mcp-labels
       docker-mcp-name: frida
@@ -282,11 +308,13 @@ services:
 
   # Wireshark/tshark — custom FastMCP server wrapping the tshark CLI
   mcp-tshark:
-    build: ./tools/tshark
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/app/tshark_mcp_server.py"]
+    build:
+      context: ./tools/tshark
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "/app/tshark_mcp_server.py"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: tshark
@@ -302,12 +330,14 @@ services:
 
   # AFL++ — kevin-valerio/aflpp-mcp  (Node.js)
   mcp-aflpp:
-    build: ./tools/aflpp
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "node", "/opt/aflpp-mcp/dist/index.js"]
+    build:
+      context: ./tools/aflpp
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "node", "/opt/aflpp-mcp/dist/index.js"]
     volumes:
       - workspace:/work
       - afl-findings:/findings
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: aflpp
@@ -323,11 +353,13 @@ services:
 
   # Binutils / checksec — custom FastMCP server
   mcp-binutils:
-    build: ./tools/binutils
-    entrypoint: ["/docker-mcp/misc/docker-mcp-bridge", "python3", "/app/binutils_mcp_server.py"]
+    build:
+      context: ./tools/binutils
+      additional_contexts:
+        bridge: ./bridge
+    entrypoint: ["python3", "/usr/local/bin/bridge", "python3", "/app/binutils_mcp_server.py"]
     volumes:
       - workspace:/work
-      - *bridge-volume
     labels:
       <<: *mcp-labels
       docker-mcp-name: binutils

@@ -21,6 +21,9 @@ RUN sed -i 's|packages = \["angr_mcp"\]|packages = {find = {include = ["angr_mcp
         /opt/angrMCP/pyproject.toml \
     && pip3 install --break-system-packages /opt/angrMCP
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

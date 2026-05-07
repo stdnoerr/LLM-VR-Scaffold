@@ -49,6 +49,9 @@ COPY vendor/baksmali.jar /opt/baksmali.jar
 
 COPY jadx_mcp_server.py /app/jadx_mcp_server.py
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

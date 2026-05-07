@@ -15,6 +15,9 @@ RUN pip3 install --break-system-packages "mcp[cli]"
 
 RUN git clone --depth 1 https://github.com/stass/lldb-mcp.git /opt/lldb-mcp
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

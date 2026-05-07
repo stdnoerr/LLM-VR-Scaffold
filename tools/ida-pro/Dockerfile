@@ -39,6 +39,13 @@ RUN printf '#!/bin/bash\nset -e\necho "Building ida-mcp-rs against IDA at ${IDA_
 # IDA Pro directory is volume-mounted from the host at runtime
 ENV IDA_DIR=/opt/ida-pro
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+# python3 isn't otherwise required for ida-mcp-rs but the bridge needs it;
+# add a minimal interpreter just for the bridge.
+RUN apt-get update && apt-get install -y --no-install-recommends python3-minimal \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

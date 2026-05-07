@@ -38,6 +38,9 @@ RUN git clone --depth 1 --branch "${MCP_SEMGREP_REF}" \
     && npm run build \
     && test -f /opt/mcp-server-semgrep/build/index.js
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 CMD ["sleep", "infinity"]

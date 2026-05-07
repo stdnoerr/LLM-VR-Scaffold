@@ -39,6 +39,9 @@ RUN git clone --depth 1 \
 WORKDIR /opt/aflpp-mcp
 RUN npm install && npm run build
 
+# bridge.py: TCP↔stdio splicer; gateway connects on :4444.
+COPY --from=bridge bridge.py /usr/local/bin/bridge
+
 WORKDIR /work
 
 # Gateway starts the MCP server via:
